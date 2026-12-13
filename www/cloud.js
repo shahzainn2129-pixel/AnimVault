@@ -1,7 +1,8 @@
-const sb=supabase.createClient('https://jhjidbbrkdmwffihtppv.supabase.co','sb_publishable_qYBxsLrpVkRCs7learwgRA_0S1WSw4V');
+const sb=supabase.createClient('https://jhjidbbrkdmwffihtppv.supabase.co','sb_publishable_HSvDCKVWe4E1XWWaEgemkw_Q_NEXW-A');
 let user=null;const paths={};
 async function sync(){
   user=(await sb.auth.getSession()).data.session?.user||null;
+  document.querySelector('.av').textContent=user?user.email[0].toUpperCase():'Login';
   items=items.filter(x=>x.id<1000&&x.by!=='You');
   if(user)items.forEach(x=>x.mine=false);
   for(const k in S.owned)if(k>=1000)delete S.owned[k];
@@ -15,7 +16,6 @@ async function sync(){
     const b=buys.find(p=>p.animation_id===r.id);if(b||x.mine)S.owned[r.id]=b?b.license:'Commercial';
   }
   if(user){const st=(await sb.from('user_state').select('data').maybeSingle()).data;if(st)S.boards=st.data}
-  document.querySelector('.av').textContent=user?user.email[0].toUpperCase():'Login';
   keep();render();
 }
 const push=()=>user&&sb.from('user_state').upsert({user_id:user.id,data:S.boards}).then(({error})=>error&&toast(error.message));
@@ -51,3 +51,37 @@ function login(){
 }
 const av=document.querySelector('.av');av.style.cursor='pointer';av.style.minWidth='40px';av.style.width='auto';av.style.padding='0 10px';av.onclick=login;
 sync();
+
+// ---- Earnings and withdrawals ----
+let sales=[],outs=[];
+const amt=n=>'$'+(+n).toFixed(2),total=l=>l.reduce((t,x)=>t+Number(x.amount),0),day=d=>new Date(d).toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+async function money$(){
+  sales=[];outs=[];if(!user)return render();
+  const a=await sb.rpc('my_sales'),b=await sb.from('payouts').select('*').order('id',{ascending:false});
+  if(a.error||b.error)toast((a.error||b.error).message);
+  sales=a.data||[];outs=b.data||[];render();
+}
+sb.auth.onAuthStateChange(()=>setTimeout(money$,800));
+function wallet(earned,paid,wait){
+  return `<div class="c" style="background:linear-gradient(135deg,#ea580c,#9a3412);color:#fff;border-radius:18px;padding:20px;gap:12px"><div><div style="opacity:.85;font-size:12.5px">Available balance</div><div style="font-size:34px;font-weight:800">${amt(earned-paid-wait)}</div></div><div class="r" style="justify-content:space-between">${[['Total earned',earned],['Pending',wait],['Withdrawn',paid]].map(([n,v])=>`<div><div style="opacity:.8;font-size:11.5px">${n}</div><b>${amt(v)}</b></div>`).join('')}</div></div>`;
+}
+const list=(title,rows,empty)=>`<div class="p"><h3>${title}</h3>${rows.length?rows.map(([a,b,c,d])=>`<div class="r" style="justify-content:space-between;flex-wrap:nowrap;padding:11px 0;border-bottom:1px solid #f1f1f3"><div><b>${a}</b><div class="m">${b}</div></div><div style="text-align:right"><b>${c}</b><div class="m">${d}</div></div></div>`).join(''):`<p class="m">${empty}</p>`}</div>`;
+const sample=V.Dashboard;
+V.Dashboard=()=>{
+  const title='<div><h1>Creator dashboard</h1><div class="m">';
+  if(!user)return sample().replace('</div></div>','</div></div>'+wallet(637.02,0,0)+'<button class="o" onclick="login()">Login to see your own earnings</button>');
+  const mine=items.filter(x=>x.mine),earned=total(sales),paid=total(outs.filter(o=>o.status==='paid')),wait=total(outs.filter(o=>o.status==='pending'));
+  const months=[...Array(6)].map((_,i)=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-5+i);return [d.toLocaleString('en',{month:'short'}),total(sales.filter(s=>{const x=new Date(s.created_at);return x.getMonth()===d.getMonth()&&x.getFullYear()===d.getFullYear()}))]});
+  const max=Math.max(1,...months.map(m=>m[1]));
+  return title+'Your listings, sales and earnings</div></div>'+wallet(earned,paid,wait)
+  +`<div class="p c"><h3>Withdraw money</h3><input id="wa" type="number" min="1" placeholder="Amount in USD" aria-label="Amount"><select id="wm" aria-label="Method"><option>Easypaisa</option><option>JazzCash</option><option>Bank account</option></select><input id="wn" placeholder="Account number and name" aria-label="Account"><button class="o" onclick="withdraw()">Request withdrawal</button></div>`
+  +`<div class="p"><h3>Earnings by month</h3><div class="r" style="align-items:flex-end;flex-wrap:nowrap;margin-top:12px">${months.map(([n,v])=>`<div class="c" style="flex:1;align-items:center;gap:6px"><div style="width:60%;height:${4+v/max*140}px;border-radius:8px;background:#ea580c"></div><span class="m">${n}</span></div>`).join('')}</div></div>`
+  +list('Your animations',mine.map(x=>{const s=sales.filter(y=>y.animation_id===x.id);return [esc(x.t),'Published',amt(total(s)),s.length+' sales']}),'You have not uploaded anything yet.')
+  +list('Recent sales',sales.slice(0,10).map(s=>[esc(s.title),esc(s.license)+' license',amt(s.amount),day(s.created_at)]),'No sales yet.')
+  +list('Withdrawals',outs.map(o=>[esc(o.method),esc(o.account),amt(o.amount),esc(o.status)+' · '+day(o.created_at)]),'No withdrawal requests yet.');
+};
+async function withdraw(){
+  const {error}=await sb.rpc('request_payout',{amt:+$('wa').value,pay_method:$('wm').value,pay_account:$('wn').value.trim()});
+  if(error)return toast(error.message);
+  await money$();toast('Request sent');
+}
